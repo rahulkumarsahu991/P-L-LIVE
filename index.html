@@ -1822,6 +1822,11 @@ const SECTIONS = {
       <h3>Detailed Trip &amp; Billing Ledger <span id="fcCount" style="font-weight:500;font-size:.75rem;color:var(--muted)"></span></h3>
       <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;padding:10px 0">
         <input type="text" id="fcSearch" placeholder="Search LR / route / item…" style="flex:1;min-width:200px;max-width:340px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font-size:.85rem" onkeyup="renderFreightCheck()">
+        <select id="fcEbMode" onchange="renderFreightCheck()" title="Actual / Estimated billing" style="background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;color:var(--text);font-size:.78rem;cursor:pointer">
+          <option value="both">Actual + Estimated</option>
+          <option value="actual">✓ Sirf Actual</option>
+          <option value="est">~ Sirf Estimated</option>
+        </select>
         <button id="fcDualBtn" onclick="fcToggleDual()" style="background:var(--panel2);color:var(--text);border:1px solid #ff5a5f55;border-radius:8px;padding:8px 14px;font-family:inherit;font-size:.78rem;font-weight:700;cursor:pointer;white-space:nowrap">⚠ Dual LR dikhao</button>
       </div>
       <div class="table-wrap" style="max-height:60vh;overflow-y:auto;overflow-x:auto"><table style="min-width:900px">
@@ -4517,6 +4522,16 @@ async function loadFreightCheck(){
         _sub: sub.length>1 ? sub : null
       });
     }
+    // 🔧 Estimated Billing concept (dispatch): freight bhara → ACTUAL; warna wt × rate
+    //    (trip rate, warna us route ka last-known rate) → ESTIMATED. Est Billing section jaisa.
+    const fcRouteRate={};
+    FC_ROWS.slice().sort((a,b)=>{const da=parseSheetDate(a.date),db=parseSheetDate(b.date);return (da?da:0)-(db?db:0);})
+      .forEach(r=>{ if(r.rate>0){ fcRouteRate[(r.from||'').toUpperCase()+'→'+(r.to||'').toUpperCase()]=r.rate; } });
+    FC_ROWS.forEach(r=>{
+      const rate=r.rate>0?r.rate:(fcRouteRate[(r.from||'').toUpperCase()+'→'+(r.to||'').toUpperCase()]||0);
+      if(r.freight>0){ r.ebBill=r.freight; r.ebActual=true; }
+      else { r.ebBill=(r.wt>0?Math.round(r.wt*rate):0); r.ebActual=false; r.ebRate=rate; }
+    });
     FC_ROWS=fcMergeConsecutive(FC_ROWS);   // 🔧 same vehicle+date+route+consecutive LR → ek slashed row
     populateFcFilters();
     renderFreightCheck();
@@ -4550,6 +4565,8 @@ function fcMergeConsecutive(rows){
         b.freight=run.reduce((s,r)=>s+(Number(r.freight)||0),0);
         b.dispFreight=run.reduce((s,r)=>s+(Number(r.dispFreight)||0),0);
         b.nFreight=run.reduce((s,r)=>s+(Number(r.nFreight)||0),0);
+        b.ebBill=run.reduce((s,r)=>s+(Number(r.ebBill)||0),0);
+        b.ebActual=run.every(r=>r.ebActual);
         const wN=run.find(r=>!/not in/i.test(r.status||'')); // billing wali row se consignor/consignee/status
         if(wN){ b.consignor=wN.consignor; b.consignee=wN.consignee; b.status=wN.status; }
         // per-LR breakdown (click karke dekhne ke liye) — jo already _sub hai usko flatten karo
@@ -4609,8 +4626,11 @@ function fcFiltered(){
   const from=fv('fcFrom'), to=fv('fcTo'), veh=fv('fcVehicle'), cnor=fv('fcConsignor'), cnee=fv('fcConsignee'), st=fv('fcStatus');
   const q=(fv('fcSearch')||'').toLowerCase().trim();
   const inc=(a,b)=>String(a||'').toLowerCase().includes(String(b).toLowerCase());
+  const ebMode=fv('fcEbMode')||'both';
   return FC_ROWS.filter(r=>{
     if(FC_DUAL_ONLY && !r.dblLR) return false;
+    if(ebMode==='actual' && !r.ebActual) return false;
+    if(ebMode==='est' && r.ebActual) return false;
     if(from && r.date<from) return false;
     if(to && r.date>to) return false;
     if(veh && !inc(r.vehicle,veh)) return false;
@@ -4646,6 +4666,11 @@ function renderFreightCheck(){
   const missing=L.filter(r=>r.status.toLowerCase().includes('not in n')).reduce((s,r)=>s+r.freight,0);
   const nTot=L.reduce((s,r)=>s+r.nFreight,0), dTot=L.reduce((s,r)=>s+r.dispFreight,0);
   const realize=totFreight?(posted/totFreight*100):0;
+  // Actual vs Estimated (Est Billing concept)
+  const actBill=L.filter(r=>r.ebActual).reduce((s,r)=>s+(r.ebBill||0),0);
+  const estBill=L.filter(r=>!r.ebActual).reduce((s,r)=>s+(r.ebBill||0),0);
+  const ebTot=actBill+estBill;
+  const actN=L.filter(r=>r.ebActual).length, estN=L.filter(r=>!r.ebActual).length;
   const kpi=(lbl,val,col)=>`<div style="position:relative;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent);border:1px solid var(--line);border-radius:13px;padding:13px 15px 13px 17px;overflow:hidden">
     <div style="position:absolute;left:0;top:0;bottom:0;width:4px;background:${col}"></div>
     <div style="font-size:.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;font-weight:700">${lbl}</div>
@@ -4658,7 +4683,10 @@ function renderFreightCheck(){
     kpi('Billed (Posted)',cr(posted),'#3fcf8e')+
     kpi('Pending Billing',cr(pending),'#f5b945')+
     kpi('Missing in N',cr(missing),'#ff6b6f')+
-    kpi('Billing Realization',realize.toFixed(2)+'%','#49e3a0');
+    kpi('Billing Realization',realize.toFixed(2)+'%','#49e3a0')+
+    kpi('Actual Billing ('+actN+')',cr(actBill),'#3fcf8e')+
+    kpi('Estimated Billing ('+estN+')',cr(estBill),'#ff8f3f')+
+    kpi('Actual + Estimated',cr(ebTot),'#5b9dff');
   // status breakdown
   const byStatus={};
   L.forEach(r=>{ const k=r.status; (byStatus[k]=byStatus[k]||{trips:0,wt:0,frt:0}); byStatus[k].trips++; byStatus[k].wt+=r.wt; byStatus[k].frt+=r.freight; });
@@ -4694,7 +4722,7 @@ function renderFreightCheck(){
       <td style="text-align:left;font-size:.8rem">${r.item||'—'}</td>
       <td class="num">${r.wt.toFixed(2)}</td>
       <td class="num">${inr(r.rate)}</td>
-      <td class="num" style="font-weight:700">${inr(r.freight)}</td>
+      <td class="num" style="font-weight:700">${r.ebActual? (inr(r.freight)+' <span style="color:#3fcf8e;font-size:.58rem;font-weight:800" title="Actual freight">✓A</span>') : ('<span style="color:#ff8f3f">~'+inr(r.ebBill)+'</span> <span style="color:#ff8f3f;font-size:.58rem;font-weight:800" title="Estimated (wt×rate)">EST</span>')}</td>
       <td style="text-align:left"><span style="color:${stCol(r.status)};font-weight:700;font-size:.78rem">${r.status}</span></td>
       <td class="num">${inr(r.nFreight)}</td>
       <td class="num">${inr(r.dispFreight)}</td>
