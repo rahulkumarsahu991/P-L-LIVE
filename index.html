@@ -4483,7 +4483,10 @@ async function loadFreightCheck(){
     for(let i=1;i<N.length;i++){ const r=N[i]; if(!r) continue;
       const lrFull=String(r[12]||'').trim(); if(!lrFull) continue;
       const fr=fcNum(r[9]), nwt=fcNum(r[6]);   // N DATA: freight col9, weight col6
-      const ck=[fcLR(r[1]),String(r[0]||'').trim(),fcLR(r[3]),fcLR(r[4]),fcLR(r[13]),fcLR(r[14]),fcLR(r[5])].join('|');
+      // 🔧 Consignment key: vehicle|date|SOURCE|consignor|item (dest+consignee DROP) —
+      //    ek hi trip multi-drop ho sakta hai (same gadi/date/source se alag-alag destination),
+      //    jaise CG08AW7811 22-10: 02001/02002/02003 → ek trip, sabka freight jodo.
+      const ck=[fcLR(r[1]),String(r[0]||'').trim(),fcLR(r[3]),fcLR(r[13]),fcLR(r[5])].join('|');
       const info={fr, wt:nwt, lrFull, ck, consignor:String(r[13]||'').trim(), consignee:String(r[14]||'').trim(), status:String(r[10]||'').trim()};
       const parts=lrFull.split(/\s+\/\s+/).map(s=>s.trim()).filter(Boolean);
       let orphan=true;
