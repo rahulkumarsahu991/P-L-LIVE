@@ -4573,7 +4573,7 @@ function fcMergeConsecutive(rows){
         const wN=run.find(r=>!/not in/i.test(r.status||'')); // billing wali row se consignor/consignee/status
         if(wN){ b.consignor=wN.consignor; b.consignee=wN.consignee; b.status=wN.status; }
         // per-LR breakdown (click karke dekhne ke liye) — jo already _sub hai usko flatten karo
-        b._sub=[]; run.forEach(r=>{ if(r._sub&&r._sub.length) b._sub.push(...r._sub); else b._sub.push({lr:r.lr, wt:r.wt, freight:r.freight, status:r.status}); });
+        b._sub=[]; run.forEach(r=>{ if(r._sub&&r._sub.length) b._sub.push(...r._sub); else b._sub.push({lr:r.lr, wt:r.wt, freight:(r.nFreight>0?r.nFreight:r.freight), status:r.status}); });
         out.push(b);
       } else out.push(run[0]);
       i=j;
