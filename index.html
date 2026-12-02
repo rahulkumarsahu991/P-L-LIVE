@@ -5,18 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Fleet P&L Dashboard</title>
 <!-- PWA (mobile app) -->
-<link rel="manifest" href="manifest.json?v=2026.12.02.3">
+<link rel="manifest" href="manifest.json?v=2026.12.02.4">
 <meta name="theme-color" content="#1b1e4f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Daman Fleet">
-<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.02.3">
-<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.12.02.3">
-<link rel="icon" href="icon-192.png?v=2026.12.02.3">
+<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.02.4">
+<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.12.02.4">
+<link rel="icon" href="icon-192.png?v=2026.12.02.4">
 <script>
 /* ===== App version + live "Update available" banner ===== */
-var APP_VERSION='2026.12.02.3';
+var APP_VERSION='2026.12.02.4';
 if('serviceWorker' in navigator){ window.addEventListener('load',function(){
   navigator.serviceWorker.register('sw.js').then(function(reg){ try{ setInterval(function(){ reg.update(); }, 5*60*1000); }catch(e){} }).catch(function(){});
 }); }
@@ -4506,8 +4506,8 @@ const FC_DBS_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRLhHvX5yS6F
    latest data peeche se aaye aur aate hi screen update ho. Page load pe hi fetch shuru (prefetch). */
 let FC_TIME=0, FC_FETCHING=null;
 function fcIdb(){ return new Promise((res,rej)=>{ try{ const q=indexedDB.open('fleetFC',1); q.onupgradeneeded=()=>q.result.createObjectStore('kv'); q.onsuccess=()=>res(q.result); q.onerror=()=>rej(q.error); }catch(e){ rej(e); } }); }
-async function fcCacheGet(){ try{ const db=await fcIdb(); return await new Promise(r=>{ const g=db.transaction('kv').objectStore('kv').get('rows'); g.onsuccess=()=>r(g.result||null); g.onerror=()=>r(null); }); }catch(e){ return null; } }
-async function fcCachePut(v){ try{ const db=await fcIdb(); db.transaction('kv','readwrite').objectStore('kv').put(v,'rows'); }catch(e){} }
+async function fcCacheGet(){ try{ const db=await fcIdb(); return await new Promise(r=>{ const g=db.transaction('kv').objectStore('kv').get('rows_dn'); g.onsuccess=()=>r(g.result||null); g.onerror=()=>r(null); }); }catch(e){ return null; } }
+async function fcCachePut(v){ try{ const db=await fcIdb(); db.transaction('kv','readwrite').objectStore('kv').put(v,'rows_dn'); }catch(e){} }
 function fcSetLive(msg,col){
   let el=document.getElementById('fcLive'); const st=document.getElementById('fcStats');
   if(!el && st){ el=document.createElement('div'); el.id='fcLive'; el.style.cssText='font-size:.78rem;margin:0 0 10px;font-weight:700'; st.parentNode.insertBefore(el,st); }
@@ -4590,16 +4590,10 @@ async function fcGetCsv(url,ms){
 function fcFetchFresh(){
   if(FC_FETCHING) return FC_FETCHING;
   FC_FETCHING=(async()=>{
-    let rows=null, src='';
-    try{   // 1) naya tab (25 sec tak intezaar)
-      const txt=await fcGetCsv(FC_DBS_CSV,25000);
-      rows=fcBuildRows(Papa.parse(txt,{header:false,skipEmptyLines:true}).data); src='DISPATCH_BILLING_STATUS';
-    }catch(e){ rows=null; }
-    if(!rows || !rows.length){   // 2) backup: DISPATCH + N DATA
-      fcSetLive('🟡 DISPATCH_BILLING_STATUS tab atka hua hai — backup (DISPATCH + N DATA) se data la rahe hain…','#f5b945');
-      const [d,n]=await Promise.all([fcGetCsv(FC_DISPATCH_CSV,90000), fcGetCsv(FC_NDATA_CSV,90000)]);
-      rows=fcBuildRowsOld(Papa.parse(d,{header:false,skipEmptyLines:true}).data, Papa.parse(n,{header:false,skipEmptyLines:true}).data); src='DISPATCH + N DATA (backup)';
-    }
+    // User ka nirdesh: DISPATCH_BILLING_STATUS se kuch nahi lena — sirf DISPATCH + N DATA sheet
+    const [d,n]=await Promise.all([fcGetCsv(FC_DISPATCH_CSV,90000), fcGetCsv(FC_NDATA_CSV,90000)]);
+    const rows=fcBuildRowsOld(Papa.parse(d,{header:false,skipEmptyLines:true}).data, Papa.parse(n,{header:false,skipEmptyLines:true}).data);
+    const src='DISPATCH + N DATA';
     if(!rows.length) throw new Error('empty');
     FC_ROWS=rows; FC_TIME=Date.now(); fcCachePut({t:FC_TIME, rows});
     populateFcFilters(); renderFreightCheck();
