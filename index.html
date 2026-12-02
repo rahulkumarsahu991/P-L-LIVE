@@ -5,18 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Fleet P&L Dashboard</title>
 <!-- PWA (mobile app) -->
-<link rel="manifest" href="manifest.json?v=2026.12.02.1">
+<link rel="manifest" href="manifest.json?v=2026.12.02.2">
 <meta name="theme-color" content="#1b1e4f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Daman Fleet">
-<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.02.1">
-<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.12.02.1">
-<link rel="icon" href="icon-192.png?v=2026.12.02.1">
+<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.02.2">
+<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.12.02.2">
+<link rel="icon" href="icon-192.png?v=2026.12.02.2">
 <script>
 /* ===== App version + live "Update available" banner ===== */
-var APP_VERSION='2026.12.02.1';
+var APP_VERSION='2026.12.02.2';
 if('serviceWorker' in navigator){ window.addEventListener('load',function(){
   navigator.serviceWorker.register('sw.js').then(function(reg){ try{ setInterval(function(){ reg.update(); }, 5*60*1000); }catch(e){} }).catch(function(){});
 }); }
@@ -4501,18 +4501,59 @@ const fcLR = s => String(s||'').toUpperCase().replace(/\s+/g,'').trim();
      'dual LR (not miss dispatch)'   → usi trip ka doosra LR (S NO khaali) → parent trip me jodo (slashed)
      'Missing in Dispatch Sheet'     → N DATA me bill hai par dispatch entry nahi (S NO khaali) */
 const FC_DBS_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRLhHvX5yS6Fzan6Er0gwahYtyHdlsB8JZZEHnvXG_IPfwjk2t9M0RMptGHdvTBVBL-jpmWq9Az6njy/pub?gid=123456789&single=true&output=csv';
-async function loadFreightCheck(){
-  const tb=document.getElementById('fcTable');
-  if(FC_ROWS){ renderFreightCheck(); return; }   // cache — instant
-  try{
+/* ⚡ SPEED: Google ka DISPATCH_BILLING_STATUS tab (bhaari formulas) 1-2 min me aata hai.
+   Isliye: last data browser (IndexedDB) me save → tab kholte hi TURANT dikhe,
+   latest data peeche se aaye aur aate hi screen update ho. Page load pe hi fetch shuru (prefetch). */
+let FC_TIME=0, FC_FETCHING=null;
+function fcIdb(){ return new Promise((res,rej)=>{ try{ const q=indexedDB.open('fleetFC',1); q.onupgradeneeded=()=>q.result.createObjectStore('kv'); q.onsuccess=()=>res(q.result); q.onerror=()=>rej(q.error); }catch(e){ rej(e); } }); }
+async function fcCacheGet(){ try{ const db=await fcIdb(); return await new Promise(r=>{ const g=db.transaction('kv').objectStore('kv').get('rows'); g.onsuccess=()=>r(g.result||null); g.onerror=()=>r(null); }); }catch(e){ return null; } }
+async function fcCachePut(v){ try{ const db=await fcIdb(); db.transaction('kv','readwrite').objectStore('kv').put(v,'rows'); }catch(e){} }
+function fcSetLive(msg,col){
+  let el=document.getElementById('fcLive'); const st=document.getElementById('fcStats');
+  if(!el && st){ el=document.createElement('div'); el.id='fcLive'; el.style.cssText='font-size:.78rem;margin:0 0 10px;font-weight:700'; st.parentNode.insertBefore(el,st); }
+  if(el){ el.textContent=msg; el.style.color=col||'var(--muted)'; }
+}
+const fcAgo=t=>{ if(!t) return ''; const m=Math.round((Date.now()-t)/60000); return m<1?'abhi':(m<60?m+' min pehle':(m<1440?Math.round(m/60)+' ghante pehle':Math.round(m/1440)+' din pehle')); };
+function fcFetchFresh(){
+  if(FC_FETCHING) return FC_FETCHING;
+  FC_FETCHING=(async()=>{
     const noCache={cache:'no-store',headers:{'cache-control':'no-cache','pragma':'no-cache'}};
     const res=await fetch(FC_DBS_CSV+'&t='+Date.now(),noCache);
     const txt=await res.text();
     if(isBadCsv(txt)) throw new Error('load');
-    const D=Papa.parse(txt,{header:false,skipEmptyLines:true}).data;
+    const rows=fcBuildRows(Papa.parse(txt,{header:false,skipEmptyLines:true}).data);
+    if(!rows.length) throw new Error('empty');
+    FC_ROWS=rows; FC_TIME=Date.now(); fcCachePut({t:FC_TIME, rows});
+    populateFcFilters(); renderFreightCheck();
+    fcSetLive('🟢 Live data — abhi update hua','#3fcf8e');
+    return rows;
+  })().finally(()=>{ FC_FETCHING=null; });
+  return FC_FETCHING;
+}
+// page khulte hi: saved data memory me + latest fetch shuru (Freight Check kholne se pehle hi)
+async function fcWarm(){
+  if(!FC_ROWS){ const c=await fcCacheGet(); if(c && c.rows && !FC_ROWS){ FC_ROWS=c.rows; FC_TIME=c.t; } }
+  fcFetchFresh().catch(()=>{});
+}
+window.addEventListener('load',()=>setTimeout(fcWarm,1500));
+async function loadFreightCheck(force){
+  const tb=document.getElementById('fcTable');
+  if(!FC_ROWS){ const c=await fcCacheGet(); if(c && c.rows && !FC_ROWS){ FC_ROWS=c.rows; FC_TIME=c.t; } }
+  if(FC_ROWS){ populateFcFilters(); renderFreightCheck(); }
+  const fresh = FC_TIME && (Date.now()-FC_TIME < 5*60000);
+  if(fresh && !force && !FC_FETCHING){ fcSetLive('🟢 Live data — '+fcAgo(FC_TIME)+' update hua','#3fcf8e'); return; }
+  if(FC_ROWS) fcSetLive('🟡 Saved data ('+fcAgo(FC_TIME)+') dikh raha hai — latest data peeche se aa raha hai…','#f5b945');
+  else if(tb) tb.innerHTML='<tr><td colspan="14" style="text-align:center;color:var(--muted);padding:20px">⏳ Google Sheet se data aa raha hai… (pehli baar 1-2 min lag sakte hain, uske baad turant khulega)</td></tr>';
+  try{ await fcFetchFresh(); }
+  catch(e){
+    if(FC_ROWS) fcSetLive('⚠ Latest data abhi nahi aaya — saved data ('+fcAgo(FC_TIME)+') dikh raha hai. Thodi der baad Refresh dabao.','#ff6b6f');
+    else if(tb) tb.innerHTML='<tr><td colspan="14" style="text-align:center;color:var(--accent);padding:20px">⚠ Freight data load nahi hua — dobara try karo.</td></tr>';
+  }
+}
+function fcBuildRows(D){
     const toISO=s=>{ const d=parseSheetDate(s); if(!d||isNaN(d)) return ''; return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
     const S=(r,i)=>String(r[i]||'').trim();
-    FC_ROWS=[];
+    const FC_ROWS=[];   // local list (global FC_ROWS fetch ke baad set hota hai)
     // 'dual LR' rows sheet ke neeche alag judi hain aur unka LR pehle se kisi matched trip pe hai
     // → total me dobara nahi ginte, sirf us trip pe Dual LR flag lagate hain.
     const dualLR=new Set();
@@ -4543,11 +4584,7 @@ async function loadFreightCheck(){
       if(r.freight>0){ r.ebBill=r.freight; r.ebActual=true; }
       else { r.ebBill=(r.wt>0?Math.round(r.wt*rate):0); r.ebActual=false; r.ebRate=rate; }
     });
-    populateFcFilters();
-    renderFreightCheck();
-  }catch(e){
-    if(tb) tb.innerHTML='<tr><td colspan="14" style="text-align:center;color:var(--accent);padding:20px">⚠ Freight data load nahi hua — dobara try karo.</td></tr>';
-  }
+    return FC_ROWS;
 }
 /* 🔧 Same vehicle + date + from→to + consecutive LR (same prefix, ±1) = ek hi trip jisme 2+ LR.
    Inko ek row me combine karo: LR slashed, weight/freight/N-freight sum, billing wali status rakho. */
@@ -4765,10 +4802,8 @@ function fcSubTable(sub){
 }
 function fcToggleSub(idx){ const el=document.getElementById('fcsub'+idx), ar=document.getElementById('fcarr'+idx); if(!el) return; const open=el.style.display==='none'; el.style.display=open?'':'none'; if(ar) ar.textContent=open?'▾':'▸'; }
 function refreshFreightCheck(){
-  FC_ROWS=null;   // cache clear → fresh CSV fetch
-  const tb=document.getElementById('fcTable');
-  if(tb) tb.innerHTML='<tr><td colspan="14" style="text-align:center;color:var(--muted);padding:16px">🔄 Latest data laa rahe hain…</td></tr>';
-  loadFreightCheck();
+  // purana data dikhta rahe, latest peeche se aaye (screen khaali na ho)
+  loadFreightCheck(true);
 }
 function clearFreightCheck(){
   ['fcFrom','fcTo','fcSearch'].forEach(id=>{const e=document.getElementById(id); if(e) e.value='';});
