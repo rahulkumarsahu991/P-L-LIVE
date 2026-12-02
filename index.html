@@ -5,18 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Fleet P&L Dashboard</title>
 <!-- PWA (mobile app) -->
-<link rel="manifest" href="manifest.json?v=2026.12.02.2">
+<link rel="manifest" href="manifest.json?v=2026.12.02.3">
 <meta name="theme-color" content="#1b1e4f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Daman Fleet">
-<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.02.2">
-<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.12.02.2">
-<link rel="icon" href="icon-192.png?v=2026.12.02.2">
+<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.02.3">
+<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.12.02.3">
+<link rel="icon" href="icon-192.png?v=2026.12.02.3">
 <script>
 /* ===== App version + live "Update available" banner ===== */
-var APP_VERSION='2026.12.02.2';
+var APP_VERSION='2026.12.02.3';
 if('serviceWorker' in navigator){ window.addEventListener('load',function(){
   navigator.serviceWorker.register('sw.js').then(function(reg){ try{ setInterval(function(){ reg.update(); }, 5*60*1000); }catch(e){} }).catch(function(){});
 }); }
@@ -4514,23 +4514,100 @@ function fcSetLive(msg,col){
   if(el){ el.textContent=msg; el.style.color=col||'var(--muted)'; }
 }
 const fcAgo=t=>{ if(!t) return ''; const m=Math.round((Date.now()-t)/60000); return m<1?'abhi':(m<60?m+' min pehle':(m<1440?Math.round(m/60)+' ghante pehle':Math.round(m/1440)+' din pehle')); };
+/* 🛟 BACKUP: DISPATCH_BILLING_STATUS na aaye to purana tareeka — DISPATCH + N DATA tabs ko khud jodo. */
+const FC_DISPATCH_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRLhHvX5yS6Fzan6Er0gwahYtyHdlsB8JZZEHnvXG_IPfwjk2t9M0RMptGHdvTBVBL-jpmWq9Az6njy/pub?gid=936707044&single=true&output=csv';
+const FC_NDATA_CSV    = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRLhHvX5yS6Fzan6Er0gwahYtyHdlsB8JZZEHnvXG_IPfwjk2t9M0RMptGHdvTBVBL-jpmWq9Az6njy/pub?gid=39335415&single=true&output=csv';
+function fcBuildRowsOld(D,N){
+    let FC_ROWS=[];
+    const dispSet=new Set();
+    for(let i=1;i<D.length;i++){ const r=D[i]; if(r&&r[1]){ const k=fcLR(r[18]); if(k) dispSet.add(k); } }
+    const nByLR={};     // LR key -> billing info
+    const orphByCk={};  // consignment key -> {lrs:[], fr}  (sirf orphan N rows)
+    for(let i=1;i<N.length;i++){ const r=N[i]; if(!r) continue;
+      const lrFull=String(r[12]||'').trim(); if(!lrFull) continue;
+      const fr=fcNum(r[9]), nwt=fcNum(r[6]);   // N DATA: freight col9, weight col6
+      // 🔧 Consignment key: vehicle|date|SOURCE|consignor|item (dest+consignee DROP) —
+      //    ek hi trip multi-drop ho sakta hai (same gadi/date/source se alag-alag destination),
+      //    jaise CG08AW7811 22-10: 02001/02002/02003 → ek trip, sabka freight jodo.
+      const ck=[fcLR(r[1]),String(r[0]||'').trim(),fcLR(r[3]),fcLR(r[13]),fcLR(r[5])].join('|');
+      const info={fr, wt:nwt, lrFull, ck, consignor:String(r[13]||'').trim(), consignee:String(r[14]||'').trim(), status:String(r[10]||'').trim()};
+      const parts=lrFull.split(/\s+\/\s+/).map(s=>s.trim()).filter(Boolean);
+      let orphan=true;
+      parts.forEach(p=>{ const k=fcLR(p); if(k){ nByLR[k]=info; if(dispSet.has(k)) orphan=false; } });
+      if(orphan){   // is N row ka koi apna dispatch trip nahi → sibling ke saath merge hoga
+        if(!orphByCk[ck]) orphByCk[ck]={lrs:[], fr:0, items:[]};
+        parts.forEach(p=>{ if(!orphByCk[ck].lrs.includes(p)) orphByCk[ck].lrs.push(p); });
+        orphByCk[ck].fr += fr;
+        orphByCk[ck].items.push({lr:lrFull, nFreight:fr, wt:nwt, status:info.status||'—'});
+      }
+    }
+    const toISO=s=>{ const d=parseSheetDate(s); if(!d||isNaN(d)) return ''; return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+    const orphUsed={};   // orphan consignment ek hi trip me (double-count na ho)
+    FC_ROWS=[];
+    for(let i=1;i<D.length;i++){ const r=D[i]; if(!r||!r[1]) continue;
+      const iso=toISO(r[14]); if(!iso) continue;       // valid Trip Start Date
+      const uw=fcNum(r[22]), lw=fcNum(r[21]);
+      const dispLr=String(r[18]||'').trim();
+      const base=nByLR[fcLR(r[18])];
+      const tripWt=(uw>0?uw:lw), tripFr=fcNum(r[25]);
+      let nf=0, st='Not in N DATA', cnor='', cnee='', parts=[dispLr], sub=[];
+      if(base){
+        nf=base.fr; st=base.status||'—'; cnor=base.consignor; cnee=base.consignee;
+        parts=base.lrFull.split(/\s+\/\s+/).map(s=>s.trim()).filter(Boolean);
+        sub.push({lr:base.lrFull, wt:(base.wt>0?base.wt:tripWt), freight:(base.fr>0?base.fr:tripFr), status:st});   // base LR — N per-LR wt/freight
+        const o=orphByCk[base.ck];   // orphan sibling (jaise 01593) isi trip me jodo
+        if(o && !orphUsed[base.ck]){ nf+=o.fr; o.lrs.forEach(l=>{ if(!parts.includes(l)) parts.push(l); });
+          (o.items||[]).forEach(it=>sub.push({lr:it.lr, wt:it.wt, freight:it.nFreight, status:it.status})); orphUsed[base.ck]=1; }
+      } else { sub.push({lr:dispLr, wt:tripWt, freight:tripFr, status:st}); }
+      const lrShow=parts.join(' / ');   // double LR → dono slashed
+      FC_ROWS.push({
+        date:iso, vehicle:String(r[1]||'').toUpperCase().trim(), lr:lrShow, dblLR:(parts.length>1),
+        from:String(r[7]||'').trim(), to:String(r[8]||'').trim(), item:String(r[9]||'').trim(),
+        wt:tripWt, rate:fcNum(r[24]), freight:tripFr, dispFreight:tripFr,
+        consignor:cnor, consignee:cnee, status:st, nFreight:nf,
+        _sub: sub.length>1 ? sub : null
+      });
+    }
+    // 🔧 Estimated Billing concept (dispatch): freight bhara → ACTUAL; warna wt × rate
+    //    (trip rate, warna us route ka last-known rate) → ESTIMATED. Est Billing section jaisa.
+    const fcRouteRate={};
+    FC_ROWS.slice().sort((a,b)=>{const da=parseSheetDate(a.date),db=parseSheetDate(b.date);return (da?da:0)-(db?db:0);})
+      .forEach(r=>{ if(r.rate>0){ fcRouteRate[(r.from||'').toUpperCase()+'→'+(r.to||'').toUpperCase()]=r.rate; } });
+    FC_ROWS.forEach(r=>{
+      const rate=r.rate>0?r.rate:(fcRouteRate[(r.from||'').toUpperCase()+'→'+(r.to||'').toUpperCase()]||0);
+      if(r.freight>0){ r.ebBill=r.freight; r.ebActual=true; }
+      else { r.ebBill=(r.wt>0?Math.round(r.wt*rate):0); r.ebActual=false; r.ebRate=rate; }
+    });
+    FC_ROWS=fcMergeConsecutive(FC_ROWS);   // 🔧 same vehicle+date+route+consecutive LR → ek slashed row
+
+    return FC_ROWS;
+}
+async function fcGetCsv(url,ms){
+  const ac=new AbortController(); const tm=setTimeout(()=>ac.abort(),ms);
+  try{ const r=await fetch(url+'&t='+Date.now(),{cache:'no-store',signal:ac.signal}); const x=await r.text(); if(isBadCsv(x)) throw new Error('bad'); return x; }
+  finally{ clearTimeout(tm); }
+}
 function fcFetchFresh(){
   if(FC_FETCHING) return FC_FETCHING;
   FC_FETCHING=(async()=>{
-    const noCache={cache:'no-store',headers:{'cache-control':'no-cache','pragma':'no-cache'}};
-    const res=await fetch(FC_DBS_CSV+'&t='+Date.now(),noCache);
-    const txt=await res.text();
-    if(isBadCsv(txt)) throw new Error('load');
-    const rows=fcBuildRows(Papa.parse(txt,{header:false,skipEmptyLines:true}).data);
+    let rows=null, src='';
+    try{   // 1) naya tab (25 sec tak intezaar)
+      const txt=await fcGetCsv(FC_DBS_CSV,25000);
+      rows=fcBuildRows(Papa.parse(txt,{header:false,skipEmptyLines:true}).data); src='DISPATCH_BILLING_STATUS';
+    }catch(e){ rows=null; }
+    if(!rows || !rows.length){   // 2) backup: DISPATCH + N DATA
+      fcSetLive('🟡 DISPATCH_BILLING_STATUS tab atka hua hai — backup (DISPATCH + N DATA) se data la rahe hain…','#f5b945');
+      const [d,n]=await Promise.all([fcGetCsv(FC_DISPATCH_CSV,90000), fcGetCsv(FC_NDATA_CSV,90000)]);
+      rows=fcBuildRowsOld(Papa.parse(d,{header:false,skipEmptyLines:true}).data, Papa.parse(n,{header:false,skipEmptyLines:true}).data); src='DISPATCH + N DATA (backup)';
+    }
     if(!rows.length) throw new Error('empty');
     FC_ROWS=rows; FC_TIME=Date.now(); fcCachePut({t:FC_TIME, rows});
     populateFcFilters(); renderFreightCheck();
-    fcSetLive('🟢 Live data — abhi update hua','#3fcf8e');
+    fcSetLive('🟢 Live data ('+src+') — abhi update hua','#3fcf8e');
     return rows;
   })().finally(()=>{ FC_FETCHING=null; });
   return FC_FETCHING;
-}
-// page khulte hi: saved data memory me + latest fetch shuru (Freight Check kholne se pehle hi)
+}// page khulte hi: saved data memory me + latest fetch shuru (Freight Check kholne se pehle hi)
 async function fcWarm(){
   if(!FC_ROWS){ const c=await fcCacheGet(); if(c && c.rows && !FC_ROWS){ FC_ROWS=c.rows; FC_TIME=c.t; } }
   fcFetchFresh().catch(()=>{});
