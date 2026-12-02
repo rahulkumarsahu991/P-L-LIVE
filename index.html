@@ -5,18 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Fleet P&L Dashboard</title>
 <!-- PWA (mobile app) -->
-<link rel="manifest" href="manifest.json?v=2026.11.29.2">
+<link rel="manifest" href="manifest.json?v=2026.12.02.1">
 <meta name="theme-color" content="#1b1e4f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Daman Fleet">
-<link rel="apple-touch-icon" href="icon-180.png?v=2026.11.29.2">
-<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.11.29.2">
-<link rel="icon" href="icon-192.png?v=2026.11.29.2">
+<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.02.1">
+<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.12.02.1">
+<link rel="icon" href="icon-192.png?v=2026.12.02.1">
 <script>
 /* ===== App version + live "Update available" banner ===== */
-var APP_VERSION='2026.11.29.2';
+var APP_VERSION='2026.12.02.1';
 if('serviceWorker' in navigator){ window.addEventListener('load',function(){
   navigator.serviceWorker.register('sw.js').then(function(reg){ try{ setInterval(function(){ reg.update(); }, 5*60*1000); }catch(e){} }).catch(function(){});
 }); }
@@ -4492,71 +4492,46 @@ function fcBuildHead(){
 const fcLR = s => String(s||'').toUpperCase().replace(/\s+/g,'').trim();
 /* 🔧 Raw sheets (same workbook) — DASHBOARD ledger capped tha, isliye seedha in dono se banate hain.
    Dispatch = saare trips (all months, no cap). N DATA = billing (consignor/consignee/status/N-freight). */
-const FC_DISPATCH_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRLhHvX5yS6Fzan6Er0gwahYtyHdlsB8JZZEHnvXG_IPfwjk2t9M0RMptGHdvTBVBL-jpmWq9Az6njy/pub?gid=936707044&single=true&output=csv';
-const FC_NDATA_CSV    = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRLhHvX5yS6Fzan6Er0gwahYtyHdlsB8JZZEHnvXG_IPfwjk2t9M0RMptGHdvTBVBL-jpmWq9Az6njy/pub?gid=39335415&single=true&output=csv';
+/* 🔧 Freight Check ab G-Sheet ke DISPATCH_BILLING_STATUS tab se LIVE aata hai.
+   Us tab me har dispatch trip ke saath N DATA ka Bill Status / Invoice / Consignor / Consignee
+   / Billing Category / Match Method pehle se juda hai (sheet ka apna matching logic).
+   Row types (col AG = DISPATCH_BILLING_STATUS):
+     'Matched'                       → dispatch trip, N DATA me mila
+     'Not in N DATA'                 → dispatch trip, bill nahi bana
+     'dual LR (not miss dispatch)'   → usi trip ka doosra LR (S NO khaali) → parent trip me jodo (slashed)
+     'Missing in Dispatch Sheet'     → N DATA me bill hai par dispatch entry nahi (S NO khaali) */
+const FC_DBS_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRLhHvX5yS6Fzan6Er0gwahYtyHdlsB8JZZEHnvXG_IPfwjk2t9M0RMptGHdvTBVBL-jpmWq9Az6njy/pub?gid=123456789&single=true&output=csv';
 async function loadFreightCheck(){
   const tb=document.getElementById('fcTable');
   if(FC_ROWS){ renderFreightCheck(); return; }   // cache — instant
   try{
     const noCache={cache:'no-store',headers:{'cache-control':'no-cache','pragma':'no-cache'}};
-    const [dRes,nRes]=await Promise.all([fetch(FC_DISPATCH_CSV+'&t='+Date.now(),noCache), fetch(FC_NDATA_CSV+'&t='+Date.now(),noCache)]);
-    const dTxt=await dRes.text(), nTxt=await nRes.text();
-    if(isBadCsv(dTxt)||isBadCsv(nTxt)) throw new Error('load');
-    const D=Papa.parse(dTxt,{header:false,skipEmptyLines:true}).data;
-    const N=Papa.parse(nTxt,{header:false,skipEmptyLines:true}).data;
-    // 🔧 Har dispatch trip ko uske apne LR se N billing milti hai (1:1 — koi zero nahi hota).
-    //    Lekin kabhi ek trip 2 LR carry karta hai (02027 + 02026): dispatch me sirf 02027 hota
-    //    hai, 02026 ka koi apna dispatch trip NAHI (orphan). Aisa orphan sibling (same vehicle+
-    //    date+route+party+item) us trip me MERGE ho jaata hai → combined LR + N freight ka sum.
-    //    Jin LR ka apna dispatch trip hai unhe kabhi merge/zero nahi karte.
-    const dispSet=new Set();
-    for(let i=1;i<D.length;i++){ const r=D[i]; if(r&&r[1]){ const k=fcLR(r[18]); if(k) dispSet.add(k); } }
-    const nByLR={};     // LR key -> billing info
-    const orphByCk={};  // consignment key -> {lrs:[], fr}  (sirf orphan N rows)
-    for(let i=1;i<N.length;i++){ const r=N[i]; if(!r) continue;
-      const lrFull=String(r[12]||'').trim(); if(!lrFull) continue;
-      const fr=fcNum(r[9]), nwt=fcNum(r[6]);   // N DATA: freight col9, weight col6
-      // 🔧 Consignment key: vehicle|date|SOURCE|consignor|item (dest+consignee DROP) —
-      //    ek hi trip multi-drop ho sakta hai (same gadi/date/source se alag-alag destination),
-      //    jaise CG08AW7811 22-10: 02001/02002/02003 → ek trip, sabka freight jodo.
-      const ck=[fcLR(r[1]),String(r[0]||'').trim(),fcLR(r[3]),fcLR(r[13]),fcLR(r[5])].join('|');
-      const info={fr, wt:nwt, lrFull, ck, consignor:String(r[13]||'').trim(), consignee:String(r[14]||'').trim(), status:String(r[10]||'').trim()};
-      const parts=lrFull.split(/\s+\/\s+/).map(s=>s.trim()).filter(Boolean);
-      let orphan=true;
-      parts.forEach(p=>{ const k=fcLR(p); if(k){ nByLR[k]=info; if(dispSet.has(k)) orphan=false; } });
-      if(orphan){   // is N row ka koi apna dispatch trip nahi → sibling ke saath merge hoga
-        if(!orphByCk[ck]) orphByCk[ck]={lrs:[], fr:0, items:[]};
-        parts.forEach(p=>{ if(!orphByCk[ck].lrs.includes(p)) orphByCk[ck].lrs.push(p); });
-        orphByCk[ck].fr += fr;
-        orphByCk[ck].items.push({lr:lrFull, nFreight:fr, wt:nwt, status:info.status||'—'});
-      }
-    }
+    const res=await fetch(FC_DBS_CSV+'&t='+Date.now(),noCache);
+    const txt=await res.text();
+    if(isBadCsv(txt)) throw new Error('load');
+    const D=Papa.parse(txt,{header:false,skipEmptyLines:true}).data;
     const toISO=s=>{ const d=parseSheetDate(s); if(!d||isNaN(d)) return ''; return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
-    const orphUsed={};   // orphan consignment ek hi trip me (double-count na ho)
+    const S=(r,i)=>String(r[i]||'').trim();
     FC_ROWS=[];
-    for(let i=1;i<D.length;i++){ const r=D[i]; if(!r||!r[1]) continue;
-      const iso=toISO(r[14]); if(!iso) continue;       // valid Trip Start Date
-      const uw=fcNum(r[22]), lw=fcNum(r[21]);
-      const dispLr=String(r[18]||'').trim();
-      const base=nByLR[fcLR(r[18])];
-      const tripWt=(uw>0?uw:lw), tripFr=fcNum(r[25]);
-      let nf=0, st='Not in N DATA', cnor='', cnee='', parts=[dispLr], sub=[];
-      if(base){
-        nf=base.fr; st=base.status||'—'; cnor=base.consignor; cnee=base.consignee;
-        parts=base.lrFull.split(/\s+\/\s+/).map(s=>s.trim()).filter(Boolean);
-        sub.push({lr:base.lrFull, wt:(base.wt>0?base.wt:tripWt), freight:(base.fr>0?base.fr:tripFr), status:st});   // base LR — N per-LR wt/freight
-        const o=orphByCk[base.ck];   // orphan sibling (jaise 01593) isi trip me jodo
-        if(o && !orphUsed[base.ck]){ nf+=o.fr; o.lrs.forEach(l=>{ if(!parts.includes(l)) parts.push(l); });
-          (o.items||[]).forEach(it=>sub.push({lr:it.lr, wt:it.wt, freight:it.nFreight, status:it.status})); orphUsed[base.ck]=1; }
-      } else { sub.push({lr:dispLr, wt:tripWt, freight:tripFr, status:st}); }
-      const lrShow=parts.join(' / ');   // double LR → dono slashed
-      FC_ROWS.push({
-        date:iso, vehicle:String(r[1]||'').toUpperCase().trim(), lr:lrShow, dblLR:(parts.length>1),
-        from:String(r[7]||'').trim(), to:String(r[8]||'').trim(), item:String(r[9]||'').trim(),
-        wt:tripWt, rate:fcNum(r[24]), freight:tripFr, dispFreight:tripFr,
-        consignor:cnor, consignee:cnee, status:st, nFreight:nf,
-        _sub: sub.length>1 ? sub : null
-      });
+    // 'dual LR' rows sheet ke neeche alag judi hain aur unka LR pehle se kisi matched trip pe hai
+    // → total me dobara nahi ginte, sirf us trip pe Dual LR flag lagate hain.
+    const dualLR=new Set();
+    for(let i=1;i<D.length;i++){ const r=D[i]; if(r && /^dual/i.test(S(r,32))) dualLR.add(fcLR(r[18])); }
+    for(let i=1;i<D.length;i++){ const r=D[i]; if(!r||!S(r,1)) continue;
+      const dbs=S(r,32); if(/^dual/i.test(dbs)) continue;
+      const iso=toISO(r[14]); if(!iso) continue;
+      const uw=fcNum(r[22]), lw=fcNum(r[21]), wt=(uw>0?uw:lw), fr=fcNum(r[25]);
+      const st=S(r,26)||'—', isDisp=!/^missing/i.test(dbs);
+      const row={
+        date:iso, vehicle:S(r,1).toUpperCase(), lr:S(r,18), dblLR:dualLR.has(fcLR(r[18])),
+        from:S(r,7), to:S(r,8), item:S(r,9),
+        wt, rate:fcNum(r[24]), freight:(isDisp?fr:0), dispFreight:(isDisp?fr:0),
+        consignor:S(r,30), consignee:S(r,31), status:(isDisp?st:'Missing in Dispatch'), billStatus:st,
+        invoice:S(r,27), category:S(r,28), method:S(r,29), dbs, isDisp,
+        nFreight:(/not in n/i.test(st)?0:fr), missFreight:(isDisp?0:fr),
+        _sub:null
+      };
+      FC_ROWS.push(row);
     }
     // 🔧 Estimated Billing concept (dispatch): freight bhara → ACTUAL; warna wt × rate
     //    (trip rate, warna us route ka last-known rate) → ESTIMATED. Est Billing section jaisa.
@@ -4568,7 +4543,6 @@ async function loadFreightCheck(){
       if(r.freight>0){ r.ebBill=r.freight; r.ebActual=true; }
       else { r.ebBill=(r.wt>0?Math.round(r.wt*rate):0); r.ebActual=false; r.ebRate=rate; }
     });
-    FC_ROWS=fcMergeConsecutive(FC_ROWS);   // 🔧 same vehicle+date+route+consecutive LR → ek slashed row
     populateFcFilters();
     renderFreightCheck();
   }catch(e){
@@ -4694,8 +4668,10 @@ function renderFreightCheck(){
   const inr=n=>'₹'+Math.round(n).toLocaleString('en-IN');
   const cr=n=>{const a=Math.abs(n),s=n<0?'-':''; if(a>=1e7) return s+'₹'+(a/1e7).toFixed(2)+' Cr'; if(a>=1e5) return s+'₹'+(a/1e5).toFixed(2)+' L'; return s+inr(a);};
   // KPIs
-  const trips=L.length;
-  const wt=L.reduce((s,r)=>s+r.wt,0);
+  const LD=L.filter(r=>r.isDisp!==false);                    // sirf dispatch trips (Missing-in-Dispatch rows alag)
+  const missDisp=L.filter(r=>r.isDisp===false), missDispFrt=missDisp.reduce((s,r)=>s+(r.missFreight||0),0);
+  const trips=LD.length;
+  const wt=LD.reduce((s,r)=>s+r.wt,0);
   const totFreight=L.reduce((s,r)=>s+r.dispFreight,0);     // dispatch freight = fleet total
   const posted=L.filter(r=>r.status.toLowerCase()==='posted').reduce((s,r)=>s+r.nFreight,0);   // 🔧 "Billed Freight (Posted)" = N DATA billed freight (nFreight), NOT dispatch freight — sheet se match
   const pending=L.filter(r=>['draft','not created'].includes(r.status.toLowerCase())).reduce((s,r)=>s+r.freight,0);
@@ -4703,10 +4679,10 @@ function renderFreightCheck(){
   const nTot=L.reduce((s,r)=>s+r.nFreight,0), dTot=L.reduce((s,r)=>s+r.dispFreight,0);
   const realize=totFreight?(posted/totFreight*100):0;
   // Actual vs Estimated (Est Billing concept)
-  const actBill=L.filter(r=>r.ebActual).reduce((s,r)=>s+(r.ebBill||0),0);
-  const estBill=L.filter(r=>!r.ebActual).reduce((s,r)=>s+(r.ebBill||0),0);
+  const actBill=LD.filter(r=>r.ebActual).reduce((s,r)=>s+(r.ebBill||0),0);
+  const estBill=LD.filter(r=>!r.ebActual).reduce((s,r)=>s+(r.ebBill||0),0);
   const ebTot=actBill+estBill;
-  const actN=L.filter(r=>r.ebActual).length, estN=L.filter(r=>!r.ebActual).length;
+  const actN=LD.filter(r=>r.ebActual).length, estN=LD.filter(r=>!r.ebActual).length;
   const kpi=(lbl,val,col)=>`<div style="position:relative;background:linear-gradient(180deg,rgba(255,255,255,.02),transparent);border:1px solid var(--line);border-radius:13px;padding:13px 15px 13px 17px;overflow:hidden">
     <div style="position:absolute;left:0;top:0;bottom:0;width:4px;background:${col}"></div>
     <div style="font-size:.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;font-weight:700">${lbl}</div>
@@ -4719,6 +4695,7 @@ function renderFreightCheck(){
     kpi('Billed (Posted)',cr(posted),'#3fcf8e')+
     kpi('Pending Billing',cr(pending),'#f5b945')+
     kpi('Missing in N',cr(missing),'#ff6b6f')+
+    kpi('Missing in Dispatch ('+missDisp.length+')',cr(missDispFrt),'#e05ad8')+
     kpi('Billing Realization',realize.toFixed(2)+'%','#49e3a0')+
     kpi('Actual Billing ('+actN+')',cr(actBill),'#3fcf8e')+
     kpi('Estimated Billing ('+estN+')',cr(estBill),'#ff8f3f')+
