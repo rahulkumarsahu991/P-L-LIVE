@@ -5,18 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Fleet P&L Dashboard</title>
 <!-- PWA (mobile app) -->
-<link rel="manifest" href="manifest.json?v=2026.12.02.4">
+<link rel="manifest" href="manifest.json?v=2026.12.02.5">
 <meta name="theme-color" content="#1b1e4f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Daman Fleet">
-<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.02.4">
-<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.12.02.4">
-<link rel="icon" href="icon-192.png?v=2026.12.02.4">
+<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.02.5">
+<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.12.02.5">
+<link rel="icon" href="icon-192.png?v=2026.12.02.5">
 <script>
 /* ===== App version + live "Update available" banner ===== */
-var APP_VERSION='2026.12.02.4';
+var APP_VERSION='2026.12.02.5';
 if('serviceWorker' in navigator){ window.addEventListener('load',function(){
   navigator.serviceWorker.register('sw.js').then(function(reg){ try{ setInterval(function(){ reg.update(); }, 5*60*1000); }catch(e){} }).catch(function(){});
 }); }
@@ -662,7 +662,7 @@ th.sortable .sort-arrow{display:inline-block;margin-left:4px;color:var(--accent)
     <div class="nav-item" data-sec="estbilling">
       <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18M7 14l3-3 3 2 4-5"/><path d="M17 8h.01"/></svg>
       Estimated Billing</div>
-    <div class="nav-item" data-sec="freightcheck">
+    <div class="nav-item" data-sec="freightcheck" style="display:none">
       <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
       Freight Check</div>
     <div class="sidebar-foot">
@@ -4606,7 +4606,7 @@ async function fcWarm(){
   if(!FC_ROWS){ const c=await fcCacheGet(); if(c && c.rows && !FC_ROWS){ FC_ROWS=c.rows; FC_TIME=c.t; } }
   fcFetchFresh().catch(()=>{});
 }
-window.addEventListener('load',()=>setTimeout(fcWarm,1500));
+/* Freight Check hidden — prefetch band: window.addEventListener('load',()=>setTimeout(fcWarm,1500)); */
 async function loadFreightCheck(force){
   const tb=document.getElementById('fcTable');
   if(!FC_ROWS){ const c=await fcCacheGet(); if(c && c.rows && !FC_ROWS){ FC_ROWS=c.rows; FC_TIME=c.t; } }
@@ -6340,7 +6340,7 @@ function homeVehSearch(){
 function homeToggleMenu(){
   const m=document.getElementById('homeMenu');
   if(m.style.display==='none'){
-    const secs=[['overview','Overview'],['vehicles','Vehicles'],['profit','Profit & Loss'],['expenses','Expenses'],['series','Series Analysis'],['watchlist','Watchlist'],['analytics','Analytics'],['allexpenses','All Expenses'],['estbilling','Estimated Billing'],['freightcheck','Freight Check']];
+    const secs=[['overview','Overview'],['vehicles','Vehicles'],['profit','Profit & Loss'],['expenses','Expenses'],['series','Series Analysis'],['watchlist','Watchlist'],['analytics','Analytics'],['allexpenses','All Expenses'],['estbilling','Estimated Billing']];   /* Freight Check abhi hidden (user ke kehne par) */
     m.innerHTML=secs.map(x=>`<div onclick="homeGoSection('${x[0]}')" style="padding:11px 14px;border-radius:9px;cursor:pointer;font-weight:600;font-size:.88rem" onmouseover="this.style.background='rgba(255,255,255,.08)'" onmouseout="this.style.background='transparent'">${x[1]}</div>`).join('');
     m.style.display='block';
   } else { m.style.display='none'; }
