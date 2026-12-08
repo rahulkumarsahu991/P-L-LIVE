@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Fleet P&L Dashboard</title>
 <!-- PWA (mobile app) -->
-<link rel="manifest" href="manifest.json?v=2026.12.08.1">
+<link rel="manifest" href="manifest.json?v=2026.12.08.2">
 <meta name="theme-color" content="#1b1e4f">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Daman Fleet">
-<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.08.1">
-<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.12.08.1">
-<link rel="icon" href="icon-192.png?v=2026.12.08.1">
+<link rel="apple-touch-icon" href="icon-180.png?v=2026.12.08.2">
+<link rel="apple-touch-icon" sizes="192x192" href="icon-192.png?v=2026.12.08.2">
+<link rel="icon" href="icon-192.png?v=2026.12.08.2">
 <script>
 /* ===== ⚡ SPEED: Google Sheet CSV cache (stale-while-revalidate) =====
    Google ki published sheets 20-30 sec leti hain. Har CSV ka last copy IndexedDB me save:
@@ -86,7 +86,7 @@
   };
 })();
 /* ===== App version + live "Update available" banner ===== */
-var APP_VERSION='2026.12.08.1';
+var APP_VERSION='2026.12.08.2';
 if('serviceWorker' in navigator){ window.addEventListener('load',function(){
   navigator.serviceWorker.register('sw.js').then(function(reg){ try{ setInterval(function(){ reg.update(); }, 5*60*1000); }catch(e){} }).catch(function(){});
 }); }
@@ -6316,7 +6316,8 @@ function homeStats(range, veh){
   let billing=0, trips=0;
   if(Array.isArray(DISPATCH_DATA) && DISPATCH_DATA.length){
     const list=computeEB(DISPATCH_DATA, range);
-    for(const r of list){ if(veh && (r.veh||'').toUpperCase()!==veh) continue; billing+=r.billing; trips++; }
+    // Billing = sirf ACTUAL freight (dispatch col Z bhara hua) — estimated (wt×rate) nahi jodte
+    for(const r of list){ if(veh && (r.veh||'').toUpperCase()!==veh) continue; if(r.isActual) billing+=r.billing; trips++; }
   }
   const pl=HOME_PL[homeRangeKey(range)];
   let expense=0, emi=0, paper=0;
@@ -6375,7 +6376,7 @@ function homeVehSearch(){
       <td style="padding:9px 10px;font-size:.8rem">${(r.from||'?')} <span style="color:#5b6472">→</span> ${(r.to||'?')}</td>
       <td style="padding:9px 10px;font-size:.78rem;color:#9aa4b2">${r.item||'—'}</td>
       <td style="padding:9px 10px;text-align:right;font-size:.8rem;white-space:nowrap">${r.wt?r.wt.toFixed(1):'—'}</td>
-      <td style="padding:9px 10px;text-align:right;font-size:.82rem;font-weight:700;white-space:nowrap">${homeFmt(r.billing)} ${r.isActual?'':'<span style=\"color:#c08cff;font-size:.62rem;font-weight:700\" title=\"Estimated\">~est</span>'}</td>
+      <td style="padding:9px 10px;text-align:right;font-size:.82rem;font-weight:700;white-space:nowrap">${r.isActual?homeFmt(r.billing):'<span style=\"color:#f5b945;font-size:.7rem;font-weight:700\" title=\"Dispatch me freight abhi bhara nahi\">Pending</span>'}</td>
     </tr>`).join('');
   out.innerHTML=`
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap">
